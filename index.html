@@ -1,0 +1,248 @@
+
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>¡PlanAcción en Orden! - Prototipo</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; background:#f4f6f8; margin:0; display:flex; flex-direction:column; align-items:center; }
+    header { text-align:center; margin:14px; }
+    canvas { background: #ffffff; border:1px solid #ccc; box-shadow:0 6px 18px rgba(0,0,0,0.08); }
+    #ui { margin-top:10px; display:flex; gap:12px; align-items:center; }
+    .stat { background:#fff; padding:8px 12px; border-radius:8px; box-shadow:0 2px 6px rgba(0,0,0,0.06); }
+    button { padding:8px 12px; border-radius:8px; border:none; background:#2b7cff; color:#fff; cursor:pointer; }
+    #msg { margin-top:8px; min-height:18px; }
+    footer { margin-top:8px; font-size:12px; color:#666; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>¡PlanAcción en Orden!</h1>
+    <div>Aprende a tramitar comisiones a tiempo: variables, condicionales, ciclos y niveles.</div>
+  </header>
+
+  <canvas id="game" width="760" height="360"></canvas>
+  <div id="ui">
+    <div class="stat">Nivel: <span id="level">1</span></div>
+    <div class="stat">Puntaje: <span id="score">0</span></div>
+    <div class="stat">Presupuesto: <span id="budget">1000</span> COP</div>
+    <div class="stat">Motivación: <span id="moral">100</span>%</div>
+    <button id="startBtn">Iniciar / Reiniciar</button>
+  </div>
+  <div id="msg"></div>
+  <footer>Haz clic en las solicitudes (tarjetas) para aprobarlas antes de que se agoten. Aprobar a tiempo suma puntos; rechazarlas o dejarlas vencer resta.</footer>
+
+<script>
+/* Juego simple que implementa:
+   - Variables: budget, score, level, morale, requestTimeout
+   - Condicionales: si aprueba a tiempo... else...
+   - Bucles: ciclo principal con request generation using intervals
+   - Niveles: aumentan dificultad (más solicitudes, menos tiempo)
+*/
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const startBtn = document.getElementById('startBtn');
+const levelEl = document.getElementById('level');
+const scoreEl = document.getElementById('score');
+const budgetEl = document.getElementById('budget');
+const moralEl = document.getElementById('moral');
+const msg = document.getElementById('msg');
+
+let state = null;
+
+function resetState(){
+  state = {
+    level: 1,
+    score: 0,
+    budget: 5000, // COP (variable)
+    morale: 100, // %
+    requests: [], // array of active requests
+    spawnInterval: 3000, // ms between incoming requests (looping behavior)
+    requestBaseTime: 8000, // ms to approve before timeout
+    running: false,
+    spawnTimer: null,
+    gameTimer: null
+  };
+  updateUI();
+  msg.textContent = 'Pulsa "Iniciar" para comenzar.';
+}
+
+function updateUI(){
+  levelEl.textContent = state.level;
+  scoreEl.textContent = state.score;
+  budgetEl.textContent = state.budget;
+  moralEl.textContent = Math.max(0, Math.round(state.morale));
+}
+
+// request object: {id, x, y, w, h, createdAt, timeout, cost, approved:false}
+let nextId = 1;
+
+function spawnRequest(){
+  // difficulty scales with level: less time and higher frequency
+  const lvl = state.level;
+  const rTime = Math.max(3000, state.requestBaseTime - (lvl-1)*1500); // conditional reduces time
+  const cost = 50 + Math.floor(Math.random()*150) + (lvl-1)*20;
+  const req = {
+    id: nextId++,
+    x: 20 + Math.random()*(canvas.width-160),
+    y: 20 + Math.random()*(canvas.height-80),
+    w: 120, h: 60,
+    createdAt: Date.now(),
+    timeout: rTime,
+    cost: cost,
+    approved: false,
+    expired:false
+  };
+  state.requests.push(req);
+}
+
+// game loop
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // draw requests
+  state.requests.forEach((r, idx) => {
+    // compute time left
+    const elapsed = Date.now() - r.createdAt;
+    const left = Math.max(0, r.timeout - elapsed);
+    const pct = left / r.timeout;
+    // card background depends on time left
+    ctx.fillStyle = (r.approved ? '#e0ffe0' : '#fff');
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = '#333';
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.fillStyle = '#222';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('Solicitud #' + r.id, r.x + 8, r.y + 18);
+    ctx.fillText('Costo: ' + r.cost + ' COP', r.x + 8, r.y + 36);
+    // time bar
+    ctx.fillStyle = pct > 0.6 ? '#2b7cff' : (pct>0.3 ? '#f5a623' : '#ff4d4f');
+    ctx.fillRect(r.x+8, r.y + r.h - 12, (r.w-16)*pct, 6);
+    // if expired, mark
+    if(left <= 0 && !r.expired && !r.approved){
+      r.expired = true;
+      // consequence: lose morale and budget wasted
+      state.morale -= 8;
+      state.budget -= Math.floor(r.cost*0.2);
+      state.score -= 5;
+      // conditional: if morale too low, penalty bigger
+      if(state.morale < 40) { state.score -= 5; state.budget -= 20; }
+      msg.textContent = 'Una solicitud expiró: impacto en moral y presupuesto.';
+      updateUI();
+    }
+  });
+  // remove approved or long-expired requests after some time
+  state.requests = state.requests.filter(r => !(r.approved && Date.now()-r.createdAt>1500) && !(r.expired && Date.now()-r.createdAt>2000));
+  requestAnimationFrame(draw);
+}
+
+// click handler to "approve" (simulate tramitar a tiempo)
+canvas.addEventListener('click', (e)=>{
+  if(!state.running) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  for(let i = state.requests.length-1; i>=0; i--){
+    const r = state.requests[i];
+    if(mx>=r.x && mx<=r.x+r.w && my>=r.y && my<=r.y+r.h){
+      // approve if not expired
+      if(!r.expired && !r.approved){
+        r.approved = true;
+        const elapsed = Date.now()-r.createdAt;
+        // conditional: on-time approval -> score up, budget decreases by cost, morale up slightly
+        if(elapsed <= r.timeout){
+          const points = Math.max(5, Math.floor(r.cost/20) + Math.floor((state.level)*2));
+          state.score += points;
+          state.budget -= r.cost;
+          state.morale += 3;
+          msg.textContent = 'Solicitud aprobada a tiempo. ¡Bien hecho! (+' + points + ' pts)';
+        } else {
+          // late approval: smaller reward and penalties
+          state.score += 1;
+          state.budget -= Math.floor(r.cost*0.6);
+          state.morale -= 2;
+          msg.textContent = 'Solicitud aprobada tarde. Menor impacto positivo.';
+        }
+        // if budget negative -> penalty to morale and score (conditional)
+        if(state.budget < 0){
+          state.morale -= 15;
+          state.score -= 20;
+          msg.textContent += ' Atención: presupuesto agotado.';
+        }
+        updateUI();
+        // level up condition example
+        if(state.score >= state.level * 40){
+          levelUp();
+        }
+      }
+      break;
+    }
+  }
+});
+
+function levelUp(){
+  state.level += 1;
+  // increase difficulty: spawn faster and less time per request (loop/difficulty)
+  state.spawnInterval = Math.max(900, state.spawnInterval - 400);
+  state.requestBaseTime = Math.max(3000, state.requestBaseTime - 1200);
+  msg.textContent = '¡Subiste de nivel! Nivel ' + state.level;
+  updateUI();
+}
+
+function startGame(){
+  resetState();
+  state.running = true;
+  // initial spawn cadence depends on level
+  state.spawnInterval = 3000;
+  state.requestBaseTime = 8000;
+  // spawn loop using setInterval (demonstrates repetitive cycles)
+  state.spawnTimer = setInterval(()=>{
+    // spawn between 1 and 1+(level//2) requests sometimes
+    const count = 1 + Math.floor(Math.random()*(Math.min(1+Math.floor(state.level/2),3)));
+    for(let i=0;i<count;i++) spawnRequest();
+  }, state.spawnInterval);
+  // also accelerate spawn over time to increase challenge
+  // every 20s increase level slightly (simulates time passing in game)
+  state.gameTimer = setInterval(()=>{
+    // small automatic rewards for sustained good morale
+    if(state.morale > 60) { state.score += 3; }
+    // degrade morale slowly if too many active requests
+    if(state.requests.length > 6) state.morale -= 4;
+    updateUI();
+    // automatic level increment every ~50 secs (cap level to 6)
+    if(state.level < 6 && state.score > state.level*30) levelUp();
+    // end condition: morale <=0 or level>6 and score high
+    if(state.morale <= 0){
+      endGame('Moral del equipo colapsó. El plan falló.');
+    }
+    if(state.level > 6){
+      endGame('Has completado todos los niveles. ¡Felicidades!');
+    }
+  }, 10000);
+  msg.textContent = 'Juego iniciado. Haz clic en las solicitudes para aprobarlas.';
+  updateUI();
+}
+
+function endGame(reason){
+  state.running = false;
+  clearInterval(state.spawnTimer);
+  clearInterval(state.gameTimer);
+  msg.textContent = 'FIN: ' + reason + ' Puntaje final: ' + state.score;
+}
+
+startBtn.addEventListener('click', ()=>{
+  // if running, restart
+  if(state && state.running){
+    // stop intervals then restart
+    clearInterval(state.spawnTimer); clearInterval(state.gameTimer);
+  }
+  startGame();
+});
+
+// init
+resetState();
+draw();
+</script>
+
+</body>
+</html>
